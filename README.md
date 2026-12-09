@@ -15,17 +15,17 @@ The original puzzle post ([Facebook Mathpuz](https://www.facebook.com/share/p/1d
 
 | Bound | Value | Status |
 |---|---|---|
-| **Verified Upper Bound (UB)** | **$K \le 23$ cuts** (`12H + 11V`) | **8 distinct verified 23-cut solutions** (4 with `0` horizontal splits), 9 verified 24-cut solutions, and **8 independent 25-cut topology families (A–H)**. All independently verified on the full $35 \times 35$ grid. |
+| **Verified Upper Bound (UB)** | **$K \le 22$ cuts** (`12H + 10V`) | **1 verified 22-cut champion** (`12×9`, `11H+8V` lines, `1H+2V` splits, `X=35, L=9`, hash `ca36247c73c1`), **8 distinct verified 23-cut solutions** (`12H + 11V`), 9 verified 24-cut solutions, and **8 independent 25-cut topology families (A–H)**. All independently verified on the full $35 \times 35$ grid. |
 | **Proven Lower Bound (LB)** | **$K \ge 17$ cuts** | **100% exhaustive proof** that $h' + v' \le 16$ distinct grid lines is impossible (`0` surviving partition pairs). At $h' + v' = 17$, **$7 \times 12$ is 100% proven impossible (`0` survivors)**, and $5.6 \times 10^{14}$ ordered grids are narrowed to **550** unresolved unordered partition pairs (`8×11`: 87, `9×10`: 463; `0 / 7,344` tested 2D realizations feasible). |
 | **Closest `< 23` Near-Misses** | **$K \le 21, 22$ at `EMD = 2`** | **79 unique** saved topologies at hard $C \le 22$ and $C \le 21$ with Earth Mover's Distance `EMD = 2` (47 of 49 areas matching $\{1 \dots 49\}$ exactly, off by $\pm 1$ on a single pair), including a **21-cut `13×9` topology at `EMD = 2`**. |
 
-### Flagship Verified 23-Cut Solutions
+### Flagship Verified 22-Cut Champion & 23-Cut Solutions
 
-| Zero Horizontal Splits (`13×10`, `12H+11V`, `0H+2V` splits) | Compact `12×10` (`12H+11V`, `1H+2V` splits) |
+| **NEW RECORD: 22 Cuts** (`12×9`, `12H+10V`, `1H+2V` splits, `X=35, L=9`) | Zero Horizontal Splits 23 Cuts (`13×10`, `12H+11V`, `0H+2V` splits) |
 | :---: | :---: |
-| ![23-cut 13x10 zero H-splits](images/sol23_5_13x10_0H2V_x12_y33.png) | ![23-cut 12x10](images/sol23_1_12x10_1H2V_x6_y33.png) |
+| ![22-cut 12x9 champion](images/sol22_1_12x9_1H2V_ca36247c73c1.png) | ![23-cut 13x10 zero H-splits](images/sol23_5_13x10_0H2V_x12_y33.png) |
 
-All 8 verified 23-cut solutions (JSON + PNG) are in [`solutions/23_cuts/`](solutions/23_cuts/) and [`images/`](images/).
+The verified 22-cut champion is in [`solutions/22_cuts/`](solutions/22_cuts/) and all 8 verified 23-cut solutions (JSON + PNG) are in [`solutions/23_cuts/`](solutions/23_cuts/) and [`images/`](images/).
 
 ---
 
@@ -69,6 +69,14 @@ Every major jump in upper bound, lower bound, or solver capability came from a s
 ### 5. Order-Independent Exhaustive Partition Elimination + Large-Cell Hall Matching (`LB K ≥ 17`)
 - **Idea** ([`scripts/lb/lb_prove.py`](scripts/lb/lb_prove.py)): Any $K$-cut partition induces $h' + v' \le K$ distinct grid lines ($H = h'+1, W = v'+1$). Instead of checking $10^{14}$ ordered grids, test every **unordered** partition pair $(r_p, w_p)$ of $35$ with order-independent necessary conditions: $HW \ge 49$, $\max(r)\max(c) \le 49$, 1/2/3-cell packing counts, and an exact **Hall / Kuhn bipartite matching theorem** on all cells of area $\ge 25$ (no two $\ge 25$ cells can ever share a region!).
 - **Impact**: Proved **0 surviving partition pairs** for $h' + v' \le 16$, rigorously establishing **$K \ge 17$**. Follow-up order-independent MILPs ([`lb_prove_v2.py`](scripts/lb/lb_prove_v2.py)–[`lb_prove_v7_sym.py`](scripts/lb/lb_prove_v7_sym.py), [`pilot_lb_v8.py`](scripts/lb/pilot_lb_v8.py)), outer-border branching ([`lb_prove_k18_stage1.py`](scripts/lb/lb_prove_k18_stage1.py)), and exact 1-side-fixed row-slot LP/MIP ([`lb_prove_k18_stage2_rows.py`](scripts/lb/lb_prove_k18_stage2_rows.py)) narrowed $h' + v' = 17$ from $5.6 \times 10^{14}$ ordered grids down to **550** unresolved unordered pairs (**`7×12`: 0 — 100% proven impossible**, `8×11`: 87, `9×10`: 463).
+
+### 7. GPU-Parallelized Pure-Euler PAWS+PT WalkSAT + CaDiCaL 3.1.0 CDCL Hybrid (`23 → 22 cuts`)
+- **Idea** ([`scripts/sat_gpu/gpu_euler_search.py`](scripts/sat_gpu/gpu_euler_search.py), [`scripts/sat_gpu/euler_sat_encoder.py`](scripts/sat_gpu/euler_sat_encoder.py)): Reformulated the Exact-{1..49} Cover + Exact Planar Euler Cut Cap ($48 + \sum_a r(a) - X \le C$) into two tightly coupled engines with **zero split-line restrictions**:
+  1. **AMD Radeon 8060S GPU PAWS+PT WalkSAT** (ROCm 7.2 PyTorch): Evaluates all candidate placements of an area across `4,096` parallel-tempering replicas in **two single GEMMs** (`delta_ov = sign_w @ C_sub.T`, `delta_dead = alive_mask @ D_sub.T`) with PAWS dynamic cell weights and zero per-step CPU sync, achieving **10.26 million area-moves/sec** (~50× faster grid scoring than HiGHS EMD!).
+  2. **Ultra-Compact Pure-Euler SAT / CaDiCaL 3.1.0 Window & LNS Driver**: Area-grouped reflex indicators (`b1/b2`) + exact partial-fixing active X-crossing tracking (`--modelalllits=true`), proving SAT/UNSAT on 27–35 free-shape Pure-Euler windows in **0.02–5.0s** across 32 CPU cores.
+- **Impact**: In an 8-hour sequential GPU + 32-core SAT campaign (`Blocks A–D`, ~4,600+ grids evaluated on GPU + 15,900+ CaDiCaL window solves):
+  - **Broke the 23-cut record down to $K \le 22$ (`12H + 10V`)** on `12×9` (`r = [1,3,1,4,7,2,3,5,4,1,2,2]`, `c = [2,3,1,7,6,5,4,5,2]`, `X = 35, T = 12, L = 9`, `1H + 2V` splits, hash `ca36247c73c1`) — a topology with *both* an H-split and V-splits that every prior zero-split search excluded by construction!
+  - Proved local rigidity of the `12×9` 22-cut champion at `C <= 21` across **4,767** 27–35 shape Pure-Euler LNS windows in CaDiCaL, and identified diverse `12×9`, `12×10`, and `13×9` grids reaching `ov = 3` at `C = 20..21`.
 
 ### 6. Direct HiGHS 1.12 Engine + Exact Planar Euler & Reflex-Corner MILP Formulations (`LP 13.96 → 20.00`)
 - **Bugs fixed** ([`src/highs_direct.py`](src/highs_direct.py)):

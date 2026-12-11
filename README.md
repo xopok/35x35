@@ -15,7 +15,7 @@ The original puzzle post ([Facebook Mathpuz](https://www.facebook.com/share/p/1d
 
 | Bound | Value | Status |
 |---|---|---|
-| **Verified Upper Bound (UB)** | **$K \le 22$ cuts** (`12H + 10V`) | **9 distinct verified 22-cut champions across 3 families** (2 with **`L = 8`, 41 rectangles & `0` horizontal splits** on `13×9`; 1 on `12×9` `1H+2V`; and 6 on `12×10` `1H+1V`), **8 distinct verified 23-cut solutions**, 9 verified 24-cut solutions, and **8 independent 25-cut families (A–H)**. All independently verified on the full $35 \times 35$ grid. |
+| **Verified Upper Bound (UB)** | **$K \le 22$ cuts** (`12H + 10V`) | **17 $D_4$-unique verified 22-cut champions across 3 families** — including a **`0H + 0V` zero-split `13×11` champion** (`def7c383990b`), **3 `L = 8` (41-rectangle) zero-H-split `13×9` champions** (`c41aa60d5966`, `c1cefb3960a4`, `f32ffed70deb`), 2 `12×11` zero-V-split champions, 4 `13×10` `0H+1V` champions, 6 `12×10` `1H+1V` champions, and 1 `12×9` `1H+2V` champion — plus **8 distinct verified 23-cut solutions**, 9 verified 24-cut solutions, and **8 independent 25-cut families (A–H)**. All independently verified on the full $35 \times 35$ grid. |
 | **Proven Lower Bound (LB)** | **$K \ge 17$ cuts** | **100% exhaustive proof** that $h' + v' \le 16$ distinct grid lines is impossible (`0` surviving partition pairs). At $h' + v' = 17$, **$7 \times 12$ is 100% proven impossible (`0` survivors)**, and $5.6 \times 10^{14}$ ordered grids are narrowed to **550** unresolved unordered partition pairs (`8×11`: 87, `9×10`: 463; `0 / 7,344` tested 2D realizations feasible). |
 | **Closest `< 23` Near-Misses** | **$K \le 21, 22$ at `EMD = 2`** | **79 unique** saved topologies at hard $C \le 22$ and $C \le 21$ with Earth Mover's Distance `EMD = 2` (47 of 49 areas matching $\{1 \dots 49\}$ exactly, off by $\pm 1$ on a single pair), including a **21-cut `13×9` topology at `EMD = 2`**. |
 
@@ -25,7 +25,7 @@ The original puzzle post ([Facebook Mathpuz](https://www.facebook.com/share/p/1d
 | :---: | :---: |
 | ![22-cut 12x9 champion](images/sol22_1_12x9_1H2V_ca36247c73c1.png) | ![22-cut 13x9 L=8 champion](images/sol22_2_13x9_0H2V_L8_c41aa60d5966.png) |
 
-All **9 verified 22-cut champions** (JSON + PNG) are in [`solutions/22_cuts/`](solutions/22_cuts/) and [`images/`](images/), alongside all 8 verified 23-cut solutions in [`solutions/23_cuts/`](solutions/23_cuts/).
+All **17 $D_4$-unique verified 22-cut champions** (JSON + PNG, including the `0H+0V` zero-split `13×11` champion `sol22_17_13x11_0H0V_def7c383990b`) are in [`solutions/22_cuts/`](solutions/22_cuts/) and [`images/`](images/), alongside all 8 verified 23-cut solutions in [`solutions/23_cuts/`](solutions/23_cuts/).
 
 ---
 

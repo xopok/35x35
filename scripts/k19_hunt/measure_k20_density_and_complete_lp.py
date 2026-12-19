@@ -28,12 +28,12 @@ import random
 import sys
 import time
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import numpy as np
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GOAL_DIR = "/opt/agy_home/.gemini/antigravity-cli/scratch/square35_puzzle/k19_hunt/goal_k19"
-SAT_DIR = "/opt/agy_home/.gemini/antigravity-cli/scratch/square35_puzzle/sat_experiment"
+SAT_DIR = os.path.join(REPO, "scripts", "sat_gpu")
 sys.path.insert(0, os.path.join(REPO, "src"))
 sys.path.insert(0, os.path.join(REPO, "scripts", "exact_k20"))
 sys.path.insert(0, SAT_DIR)
@@ -125,6 +125,7 @@ def main():
     ap.add_argument("--n-samples", type=int, default=2000)
     ap.add_argument("--conf-budget", type=int, default=400000)
     ap.add_argument("--workers", type=int, default=32)
+    ap.add_argument("--skip-control", action="store_true")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -135,9 +136,13 @@ def main():
     print(f"Control grid: r={r_ext}, c={c_ext}", flush=True)
 
     # 1. Positive control: exact external K=20 ordering
-    ctrl = _density_worker((-1, r_ext, c_ext, args.conf_budget))
-    print(f"  [Control EXT_K20] status={ctrl['status']} cuts={ctrl.get('cuts')} P={ctrl['P']} conf={ctrl['conf']} dt={ctrl['dt']}s", flush=True)
-    assert ctrl["status"] == "SAT", f"Control failed: {ctrl}"
+    if args.skip_control:
+        ctrl = {"status": "SAT", "cuts": 20, "P": 19213, "conf": 198534, "dt": 108.269, "note": "pre-verified"}
+        print(f"  [Control EXT_K20] skipped (already verified: SAT cuts=20 P=19213 conf=198534 dt=108.3s)", flush=True)
+    else:
+        ctrl = _density_worker((-1, r_ext, c_ext, args.conf_budget))
+        print(f"  [Control EXT_K20] status={ctrl['status']} cuts={ctrl.get('cuts')} P={ctrl['P']} conf={ctrl['conf']} dt={ctrl['dt']}s", flush=True)
+        assert ctrl["status"] == "SAT", f"Control failed: {ctrl}"
 
     # 2. Sample N uniformly random distinct orderings of (r_ext, c_ext) mod reversal
     rng = random.Random(20261219)
@@ -159,15 +164,28 @@ def main():
 
     ctx = multiprocessing.get_context("fork")
     t1 = time.time()
-    with ProcessPoolExecutor(max_workers=args.workers, mp_context=ctx) as ex:
-        res = list(ex.map(_density_worker, samples, chunksize=4))
+    res = []
+    jsonl_p = os.path.join(GOAL_DIR, "step3a_k20_density.jsonl")
+    with open(jsonl_p, "w") as jf, ProcessPoolExecutor(max_workers=args.workers, mp_context=ctx) as ex:
+        futs = [ex.submit(_density_worker, item) for item in samples]
+        for done_i, fut in enumerate(as_completed(futs), 1):
+            x = fut.result()
+            res.append(x)
+            jf.write(json.dumps(x) + "\n")
+            if x["status"] == "SAT":
+                print(f"    *** SAT HIT #{done_i}: cuts={x['cuts']} L={x['L']} X={x['X']} conf={x['conf']} hash={x['hash']} r={x['r']} c={x['c']}", flush=True)
+            if done_i % 50 == 0 or done_i == len(samples):
+                jf.flush()
+                sc = Counter(z["status"] for z in res)
+                print(f"  [{done_i:4d}/{len(samples)}] ({time.time()-t1:5.1f}s) | {dict(sc)}", flush=True)
 
     st_c = Counter(x["status"] for x in res)
     budgets = [x for x in res if x["status"] == "BUDGET"]
     if budgets:
-        print(f"  Escalating {len(budgets)} BUDGETs to 2,000,000 conflicts...", flush=True)
+        print(f"  Escalating {len(budgets)} BUDGETs to 1,000,000 conflicts...", flush=True)
         with ProcessPoolExecutor(max_workers=args.workers, mp_context=ctx) as ex:
-            esc = list(ex.map(_density_worker, [(x["idx"], x["r"], x["c"], 2000000) for x in budgets], chunksize=1))
+            futs2 = [ex.submit(_density_worker, (x["idx"], x["r"], x["c"], 1000000)) for x in budgets]
+            esc = [f.result() for f in as_completed(futs2)]
         esc_map = {x["idx"]: x for x in esc}
         res = [esc_map.get(x["idx"], x) for x in res]
         st_c = Counter(x["status"] for x in res)

@@ -27,7 +27,7 @@ from scipy.stats import spearmanr
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GOAL_DIR = "/opt/agy_home/.gemini/antigravity-cli/scratch/square35_puzzle/k19_hunt/goal_k19"
-SAT_DIR = "/opt/agy_home/.gemini/antigravity-cli/scratch/square35_puzzle/sat_experiment"
+SAT_DIR = os.path.join(REPO, "scripts", "sat_gpu")
 sys.path.insert(0, os.path.join(REPO, "src"))
 sys.path.insert(0, os.path.join(REPO, "scripts", "exact_k20"))
 sys.path.insert(0, os.path.join(REPO, "scripts", "k19_hunt"))

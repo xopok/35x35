@@ -47,6 +47,105 @@ from lb_prove_k18_stage1 import solve_highs_feas, INF
 from lb_prove_k18_stage2_rows import unique_permutations
 
 
+def fast_zs_s25_hall_fail(r_seq, wp, fixed_c_end=None):
+    """100% mathematically sound ~10us pre-filter for fixed r_seq + unordered wp under 0H+0V.
+    Every cell (i, b) with r_seq[i]*b >= 25 (S25) cannot share a piece with another S25 cell (25+25>49).
+    Checks exact maximum matching of S25 cells into {25..49} respecting exact 0H+0V line_can_merge
+    and he_pre/he_suf monotonicity. Returns failure reason string or None.
+    """
+    H = len(r_seq)
+    w_cnt = Counter(wp)
+    C = sorted(w_cnt.keys())
+    c_pairs = [(C[i], C[j]) for i in range(len(C)) for j in range(i, len(C)) if not (i == j and w_cnt[C[i]] < 2)]
+
+    def ckey(b1, b2):
+        return (b1, b2) if b1 <= b2 else (b2, b1)
+
+    line_can = [True] * (H - 1)
+    if fixed_c_end is not None:
+        n_1 = list(r_seq).count(1) + w_cnt.get(1, 0)
+        L_const = max(4, 9 - n_1)
+        max_vb = 0
+        for i in range(H - 1):
+            s = r_seq[i] + r_seq[i + 1]
+            cnt_b = sum(cb for b, cb in fixed_c_end.items() if cb > 0 and s * b <= 49)
+            max_vb += cnt_b
+            if cnt_b == 0:
+                line_can[i] = False
+        if max_vb < L_const:
+            return "VB_CAP"
+
+    he_ok = {}
+    for (b1, b2) in c_pairs:
+        s = b1 + b2
+        pre = True
+        for i in range(H):
+            if i == H - 1 or r_seq[i] * s > 49:
+                pre = False
+            he_ok[(i, b1, b2)] = pre
+        suf = True
+        for i in range(H - 1, -1, -1):
+            if i == 0 or r_seq[i] * s > 49:
+                suf = False
+            if suf:
+                he_ok[(i, b1, b2)] = True
+
+    adj = []
+    forced_solo = set()
+    for i in range(H):
+        ri = r_seq[i]
+        for b in C:
+            ar = ri * b
+            if ar < 25:
+                continue
+            if ar > 49:
+                return "CELL_GT49"
+            min_nb = 999
+            if i > 0 and line_can[i - 1]:
+                nb = r_seq[i - 1] * b
+                if ar + nb <= 49 and nb < min_nb:
+                    min_nb = nb
+            if i + 1 < H and line_can[i]:
+                nb = r_seq[i + 1] * b
+                if ar + nb <= 49 and nb < min_nb:
+                    min_nb = nb
+            for b2 in C:
+                if b2 == b and w_cnt[b] < 2:
+                    continue
+                if he_ok[(i, *ckey(b, b2))]:
+                    nb = ri * b2
+                    if ar + nb <= 49 and nb < min_nb:
+                        min_nb = nb
+            cnt = w_cnt[b]
+            if min_nb > 49 - ar:
+                if cnt > 1 or ar in forced_solo:
+                    return "FORCED_SOLO_DUP"
+                forced_solo.add(ar)
+                targets = [ar]
+            else:
+                targets = [ar] + list(range(ar + min_nb, 50))
+            for _ in range(cnt):
+                adj.append(targets)
+
+    if len(adj) > 25:
+        return "S25_GT25"
+    match = {}
+    for u in range(len(adj)):
+        vis = set()
+        def dfs(x):
+            for v in adj[x]:
+                if v in vis:
+                    continue
+                vis.add(v)
+                if v not in match or dfs(match[v]):
+                    match[v] = x
+                    return True
+            return False
+        if not dfs(u):
+            return "S25_HALL"
+    return None
+
+
 def build_fixed_row_zs_v3(r_seq, wp, fixed_c_end=None, enforce_zerosplit=True, targets=None, with_z_conn=False):
     """100% sound Stage-2 V3 (with_z_conn=False) or V3++ (with_z_conn=True) model."""
     if targets is None:
@@ -560,10 +659,11 @@ def run_v3_soundness_suite():
     ext = json.load(open(ext_files[0]))
     for name, r, c in [("EXT_K20_r", ext["r"], ext["c"]), ("EXT_K20_c", ext["c"], ext["r"])]:
         C = sorted(set(c)); fc = {b: 0 for b in C}; fc[c[0]] += 1; fc[c[-1]] += 1
+        assert fast_zs_s25_hall_fail(tuple(r), tuple(sorted(c)), fixed_c_end=fc) is None, f"S25 FAIL {name}"
         for wz in (False, True):
             m = build_fixed_row_zs_v3(tuple(r), tuple(sorted(c)), fixed_c_end=fc, enforce_zerosplit=True, with_z_conn=wz)
             assert m is not None and solve_highs_feas(*m, lp_only=True, time_limit=3.0) == "feas", f"FAIL {name} wz={wz}"
-        print(f"  [PASS] {name}: V3 & V3++ LP=feas", flush=True)
+        print(f"  [PASS] {name}: S25_Hall + V3 & V3++ LP=feas", flush=True)
     n_ok = 0
     for fp in sorted(glob.glob(os.path.join(REPO, "solutions/22_cuts/*.json"))):
         d = json.load(open(fp))
@@ -580,13 +680,25 @@ def _lp_scan_chunk_v3(chunk):
     n_checked = 0
     lp_survs = []
     for fixed_seq, other_ms, other_bdrs in chunk:
-        if len(other_bdrs) > 1:
+        if fast_zs_s25_hall_fail(fixed_seq, other_ms, fixed_c_end=None) is not None:
+            n_checked += len(other_bdrs)
+            continue
+        C = sorted(set(other_ms))
+        live_bdrs = []
+        for (c1, c2) in other_bdrs:
+            fc = {b: 0 for b in C}; fc[c1] += 1; fc[c2] += 1
+            if fast_zs_s25_hall_fail(fixed_seq, other_ms, fixed_c_end=fc) is None:
+                live_bdrs.append((c1, c2))
+            else:
+                n_checked += 1
+        if not live_bdrs:
+            continue
+        if len(live_bdrs) > 1:
             m0 = build_fixed_row_zs_v3(fixed_seq, other_ms, fixed_c_end=None, enforce_zerosplit=True, with_z_conn=False)
             if m0 is None or solve_highs_feas(*m0, lp_only=True, time_limit=1.5) == "infeas":
-                n_checked += len(other_bdrs)
+                n_checked += len(live_bdrs)
                 continue
-        C = sorted(set(other_ms))
-        for (c1, c2) in other_bdrs:
+        for (c1, c2) in live_bdrs:
             n_checked += 1
             fc = {b: 0 for b in C}; fc[c1] += 1; fc[c2] += 1
             m = build_fixed_row_zs_v3(fixed_seq, other_ms, fixed_c_end=fc, enforce_zerosplit=True, with_z_conn=False)

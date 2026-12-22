@@ -5,3 +5,4 @@ __pycache__/
 *.tmp.*
 .DS_Store
 *.log
+src/prove_0h0v_cseq_sat

@@ -146,8 +146,8 @@ def fast_zs_s25_hall_fail(r_seq, wp, fixed_c_end=None):
     return None
 
 
-def build_fixed_row_zs_v3(r_seq, wp, fixed_c_end=None, enforce_zerosplit=True, targets=None, with_z_conn=False):
-    """100% sound Stage-2 V3 (with_z_conn=False) or V3++ (with_z_conn=True) model."""
+def build_fixed_row_zs_v3(r_seq, wp, fixed_c_end=None, enforce_zerosplit=True, targets=None, with_z_conn=False, with_ve_edge=True):
+    """100% sound Stage-2 V2 (with_ve_edge=False), V3 (with_ve_edge=True), or V3++ (with_z_conn=True) model."""
     if targets is None:
         targets = list(range(1, 50))
     is_full49 = (targets == list(range(1, 50)))
@@ -400,7 +400,7 @@ def build_fixed_row_zs_v3(r_seq, wp, fixed_c_end=None, enforce_zerosplit=True, t
                 ve_bdr_var[(i, b)] = bid
 
     ve_edge_var = {}
-    if enforce_zerosplit:
+    if enforce_zerosplit and with_ve_edge:
         for i in range(H - 1):
             if not line_can_merge[i]:
                 continue
@@ -585,31 +585,32 @@ def build_fixed_row_zs_v3(r_seq, wp, fixed_c_end=None, enforce_zerosplit=True, t
                     for b in C:
                         if (i, b) in ve_var:
                             add_row([(ve_var[(i, b)], 1.0)] + [(bid, -float(w_cnt[b])) for bid, _ in bdr_list], -INF, 0.0)
-                    e_line = []
-                    for (b1, b2) in c_pairs:
-                        if (i, b1, b2) in ve_edge_var:
-                            eid = ve_edge_var[(i, b1, b2)]
-                            e_line.append((eid, 1.0))
-                            add_row([(eid, 1.0), (ec_var[(b1, b2)], -1.0)], -INF, 0.0)
-                    add_row(e_line + [(vid, -1.0) for vid, _ in ve_list] + [(bid, 1.0) for bid, _ in bdr_list], 0.0, 0.0)
-                    for b in C:
-                        if (i, b) not in ve_var:
-                            continue
-                        deg_ents = []
+                    if with_ve_edge:
+                        e_line = []
                         for (b1, b2) in c_pairs:
                             if (i, b1, b2) in ve_edge_var:
-                                if b1 == b and b2 == b:
-                                    deg_ents.append((ve_edge_var[(i, b1, b2)], 2.0))
-                                elif b1 == b or b2 == b:
-                                    deg_ents.append((ve_edge_var[(i, b1, b2)], 1.0))
-                        up_e = list(deg_ents) + [(ve_var[(i, b)], -2.0)]
-                        if (i, b) in ve_bdr_var:
-                            up_e.append((ve_bdr_var[(i, b)], 1.0))
-                        add_row(up_e, -INF, 0.0)
-                        lo_e = list(deg_ents) + [(ve_var[(i, b)], -1.0)]
-                        if (i, b) in ve_bdr_var:
-                            lo_e.append((ve_bdr_var[(i, b)], 1.0))
-                        add_row(lo_e, 0.0, INF)
+                                eid = ve_edge_var[(i, b1, b2)]
+                                e_line.append((eid, 1.0))
+                                add_row([(eid, 1.0), (ec_var[(b1, b2)], -1.0)], -INF, 0.0)
+                        add_row(e_line + [(vid, -1.0) for vid, _ in ve_list] + [(bid, 1.0) for bid, _ in bdr_list], 0.0, 0.0)
+                        for b in C:
+                            if (i, b) not in ve_var:
+                                continue
+                            deg_ents = []
+                            for (b1, b2) in c_pairs:
+                                if (i, b1, b2) in ve_edge_var:
+                                    if b1 == b and b2 == b:
+                                        deg_ents.append((ve_edge_var[(i, b1, b2)], 2.0))
+                                    elif b1 == b or b2 == b:
+                                        deg_ents.append((ve_edge_var[(i, b1, b2)], 1.0))
+                            up_e = list(deg_ents) + [(ve_var[(i, b)], -2.0)]
+                            if (i, b) in ve_bdr_var:
+                                up_e.append((ve_bdr_var[(i, b)], 1.0))
+                            add_row(up_e, -INF, 0.0)
+                            lo_e = list(deg_ents) + [(ve_var[(i, b)], -1.0)]
+                            if (i, b) in ve_bdr_var:
+                                lo_e.append((ve_bdr_var[(i, b)], 1.0))
+                            add_row(lo_e, 0.0, INF)
 
         all_he_bdr = []
         for (b1, b2) in c_pairs:
@@ -694,18 +695,21 @@ def _lp_scan_chunk_v3(chunk):
         if not live_bdrs:
             continue
         if len(live_bdrs) > 1:
-            m0 = build_fixed_row_zs_v3(fixed_seq, other_ms, fixed_c_end=None, enforce_zerosplit=True, with_z_conn=False)
+            m0 = build_fixed_row_zs_v3(fixed_seq, other_ms, fixed_c_end=None, enforce_zerosplit=True, with_z_conn=False, with_ve_edge=False)
             if m0 is None or solve_highs_feas(*m0, lp_only=True, time_limit=1.5) == "infeas":
                 n_checked += len(live_bdrs)
                 continue
         for (c1, c2) in live_bdrs:
             n_checked += 1
             fc = {b: 0 for b in C}; fc[c1] += 1; fc[c2] += 1
-            m = build_fixed_row_zs_v3(fixed_seq, other_ms, fixed_c_end=fc, enforce_zerosplit=True, with_z_conn=False)
+            m = build_fixed_row_zs_v3(fixed_seq, other_ms, fixed_c_end=fc, enforce_zerosplit=True, with_z_conn=False, with_ve_edge=False)
             if m is None:
                 continue
             if solve_highs_feas(*m, lp_only=True, time_limit=1.5) != "infeas":
-                lp_survs.append((fixed_seq, (c1, c2)))
+                # Tight check with V3 LP before counting as LP survivor
+                m3 = build_fixed_row_zs_v3(fixed_seq, other_ms, fixed_c_end=fc, enforce_zerosplit=True, with_z_conn=False, with_ve_edge=True)
+                if m3 is not None and solve_highs_feas(*m3, lp_only=True, time_limit=1.5) != "infeas":
+                    lp_survs.append((fixed_seq, (c1, c2)))
     return n_checked, lp_survs
 
 
@@ -738,6 +742,7 @@ def main():
     ap.add_argument("--max-lp-surv", type=int, default=1024)
     ap.add_argument("--max-pairs", type=int, default=0)
     ap.add_argument("--in-json", type=str, default="solutions/lb_survivors/surv_17_remaining_324.json")
+    ap.add_argument("--auto-transpose", action="store_true", help="Pick min-permutation axis (r vs c) per pair")
     ap.add_argument("--workers", type=int, default=32)
     ap.add_argument("--out-dir", type=str, default=DEFAULT_OUT)
     args = ap.parse_args()
@@ -750,14 +755,17 @@ def main():
     target_pairs = [(H, W, tuple(rp), tuple(wp)) for H, W, rp, wp in p_in if H == args.H]
     s1 = json.load(gzip.open(os.path.join(REPO, "solutions/lb_survivors/surv_17_stage1_bdr.json.gz")))
 
-    bdr_lookup = {}
+    bdr_lookup_r = {}
+    bdr_lookup_c = {}
     for H, W, rp, wp, sb in s1:
         if H != args.H:
             continue
-        by_rb = {}
+        by_rb, by_cb = {}, {}
         for (r1, r2), (c1, c2), _ in sb:
             by_rb.setdefault((r1, r2), []).append((c1, c2))
-        bdr_lookup[(tuple(rp), tuple(wp))] = by_rb
+            by_cb.setdefault((c1, c2), []).append((r1, r2))
+        bdr_lookup_r[(tuple(rp), tuple(wp))] = by_rb
+        bdr_lookup_c[(tuple(rp), tuple(wp))] = by_cb
 
     ledger_path = os.path.join(args.out_dir, f"stage2_v3_h{args.H}_ledger.jsonl")
     done_map = {}
@@ -767,33 +775,46 @@ def main():
                 rec = json.loads(l)
                 done_map[(tuple(rec["rp"]), tuple(rec["wp"]))] = rec
 
+    import math
+    def _n_perms_raw(s):
+        v = math.factorial(len(s))
+        for cnt in Counter(s).values():
+            v //= math.factorial(cnt)
+        return v
+
     work_items = []
     for H, W, rp, wp in target_pairs:
         if (rp, wp) in done_map:
             continue
-        by_rb = bdr_lookup[(rp, wp)]
-        # Exact mirror-free unique permutations (seq <= seq[::-1] -> exact 2x speedup!)
+        use_c = bool(args.auto_transpose and _n_perms_raw(wp) < _n_perms_raw(rp))
+        if use_c:
+            by_b = bdr_lookup_c[(rp, wp)]
+            fix_ms, oth_ms, ax = wp, rp, "c"
+        else:
+            by_b = bdr_lookup_r[(rp, wp)]
+            fix_ms, oth_ms, ax = rp, wp, "r"
         valid_tasks = []
-        for seq in unique_permutations(rp):
+        for seq in unique_permutations(fix_ms):
             if seq > seq[::-1]:
                 continue
             ep = (min(seq[0], seq[-1]), max(seq[0], seq[-1]))
-            if ep in by_rb:
-                valid_tasks.append((seq, wp, by_rb[ep]))
-        work_items.append((len(valid_tasks), rp, wp, valid_tasks))
+            if ep in by_b:
+                valid_tasks.append((seq, oth_ms, by_b[ep]))
+        work_items.append((len(valid_tasks), rp, wp, oth_ms, ax, valid_tasks))
     work_items.sort(key=lambda x: x[0])
     if args.max_pairs > 0:
         work_items = work_items[:args.max_pairs]
 
+    n_c_ax = sum(1 for x in work_items if x[4] == "c")
     print(
-        f"=== STAGE-2 V3/V3++ (BOTH-AXES 0H+0V, MIRROR-FREE) H={args.H} | total={len(target_pairs)} "
-        f"resumed={len(done_map)} pending={len(work_items)} mip_tl={args.mip_tl}s v3pp_tl={args.v3pp_tl}s max_lp={args.max_lp_surv} ===",
+        f"=== STAGE-2 V3/V3++ (FAST V2->V3->V3++, MIRROR-FREE, auto_T={args.auto_transpose} [{n_c_ax} on c-axis]) H={args.H} | "
+        f"total={len(target_pairs)} resumed={len(done_map)} pending={len(work_items)} mip_tl={args.mip_tl}s v3pp_tl={args.v3pp_tl}s max_lp={args.max_lp_surv} ===",
         flush=True,
     )
 
     ctx = multiprocessing.get_context("fork")
     with open(ledger_path, "a") as lf, ProcessPoolExecutor(max_workers=args.workers, mp_context=ctx) as ex:
-        for idx, (n_seq, rp, wp, valid_tasks) in enumerate(work_items, 1):
+        for idx, (n_seq, rp, wp, oth_ms, ax, valid_tasks) in enumerate(work_items, 1):
             tp = time.time()
             csz = max(16, len(valid_tasks) // (args.workers * 4) + 1)
             chunks = [valid_tasks[i:i + csz] for i in range(0, len(valid_tasks), csz)]
@@ -818,7 +839,7 @@ def main():
                 status = "CLOSED"
             else:
                 mip_futs = [
-                    ex.submit(_solve_mip_cascade, (seq, wp, cb, args.mip_tl, args.v3pp_tl))
+                    ex.submit(_solve_mip_cascade, (seq, oth_ms, cb, args.mip_tl, args.v3pp_tl))
                     for seq, cb in lp_survs
                 ]
                 status = "CLOSED"
@@ -826,14 +847,14 @@ def main():
                     fseq, cb, st, dt_m = mf.result()
                     if st != "infeas":
                         status = "SURV_FEAS" if st == "feas" else "SURV_TL"
-                        witness = {"fixed_seq": fseq, "other_bdr": cb, "st": st, "dt": dt_m}
+                        witness = {"fixed_axis": ax, "fixed_seq": fseq, "other_bdr": cb, "st": st, "dt": dt_m}
                         for mf2 in mip_futs:
                             mf2.cancel()
                         break
 
             rec = {
                 "H": args.H, "W": 19 - args.H,
-                "rp": list(rp), "wp": list(wp),
+                "rp": list(rp), "wp": list(wp), "fixed_axis": ax,
                 "n_seq_mirrorfree": n_seq, "n_lp_checked": n_lp_checked,
                 "lp_survs": len(lp_survs), "status": status,
                 "witness": witness, "dt": round(time.time() - tp, 2),
@@ -844,7 +865,7 @@ def main():
 
             st_c = Counter(x["status"] for x in done_map.values())
             print(
-                f"  [{idx:3d}/{len(work_items)}] {status:19s} n_seq={n_seq:5d} lp_surv={len(lp_survs):4d} "
+                f"  [{idx:3d}/{len(work_items)}] {status:19s} ({ax}) n_seq={n_seq:5d} lp_surv={len(lp_survs):4d} "
                 f"({rec['dt']:5.1f}s) | tot={dict(st_c)} | rp={list(rp)} wp={list(wp)}",
                 flush=True,
             )

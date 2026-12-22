@@ -8,12 +8,13 @@ exact 20-cut 0H+0V witness in both orientations (r, c) and (c, r):
   1. Full 35x35 verifier (`verify_grid35`)
   2. Exact 2D `S25` Hall filter (`exact_2d_hall_fail`)
   3. Complete zero-split shape pool (`libcomplete_enum.so`, `max_cells=49, zs_only=1`)
-  4. Restricted `mode=0` shape pool (`fast_enum_zs`) — checked as a regression note only
+  4. Restricted `mode=0` shape pool (`fast_enum_zs`), checked as a regression note only
   5. Exact-active `flow_reflex` LP (`_eval_elastic_minL_worker`, `slack == 0`, `L_LP <= 8.0`)
   6. Unordered lower-bound filter (`lb_prove.check_unordered_pair`)
   7. Stage-1 border LP (`lb_prove_k18_stage1.build_border_lp` / `solve_highs_feas`)
   8. Stage-2 V1 fixed-row LP (`lb_prove_k18_stage2_rows.build_fixed_row_zs_model`)
   9. Stage-2 V2 monotonic prefix/suffix LP + MIP (`lb_prove_k18_stage2_v2_monotonic.build_fixed_row_zs_v2`)
+  10. Stage-2 V4 / V4++ tight zero-split prefilter + AGG + LP + MIP (`lb_prove_k18_stage2_v4_tight`)
 """
 import ctypes
 import glob
@@ -35,6 +36,7 @@ import lb_prove
 from lb_prove_k18_stage1 import solve_highs_feas
 from lb_prove_k18_stage2_rows import build_fixed_row_zs_model
 from lb_prove_k18_stage2_v2_monotonic import build_fixed_row_zs_v2
+from lb_prove_k18_stage2_v4_tight import subset_sums_upto, fast_zs_v4_prefilter, build_agg_zs_v4, build_fixed_row_zs_v4
 
 
 def load_complete_enum():
@@ -86,12 +88,12 @@ def main():
     v = verify_grid35(polys_to_grid35(H, W, r, c, polys))
     assert v["ok"] and v["cuts"] == 20 and v["h_splits"] == 0 and v["v_splits"] == 0, f"verify_grid35 failed: {v}"
     assert v["X"] == 36 and v["L"] == 8 and v["T"] == 13, f"Unexpected topology: {v}"
-    print("  [1/7 PASS] verify_grid35: ok=True, K=20 (0H+0V), X=36, L=8, T=13")
+    print("  [1/8 PASS] verify_grid35: ok=True, K=20 (0H+0V), X=36, L=8, T=13")
 
     # 2. Exact 2D S25 Hall filter (both orientations)
     assert exact_2d_hall_fail(H, W, r, c) is None, "S25 Hall rejected EXT_K20 (r, c)"
     assert exact_2d_hall_fail(W, H, c, r) is None, "S25 Hall rejected EXT_K20 (c, r)"
-    print("  [2/7 PASS] exact_2d_hall_fail: accepted both orientations")
+    print("  [2/8 PASS] exact_2d_hall_fail: accepted both orientations")
 
     # 3. Complete zero-split pool (mc=49, zs_only=1)
     lib = load_complete_enum()
@@ -101,19 +103,19 @@ def main():
     c_set = {frozenset(cs) for cs, _, _ in c_polys}
     missing_c = [p["area"] for p in polys if frozenset(p["cells"]) not in c_set]
     assert not missing_c, f"Complete pool missing EXT_K20 pieces: {missing_c}"
-    print(f"  [3/7 PASS] complete_enum (mc=49, zs_only=1): {len(c_polys)} polys in {time.time()-t_c:.2f}s, 49/49 pieces present")
+    print(f"  [3/8 PASS] complete_enum (mc=49, zs_only=1): {len(c_polys)} polys in {time.time()-t_c:.2f}s, 49/49 pieces present")
 
     # 4. mode=0 pool check
     m0_polys = enumerate_polys_zs(H, W, r, c, mode=0)
     m0_set = {frozenset(cs) for cs, _, _ in m0_polys}
     missing_m0 = [p["area"] for p in polys if frozenset(p["cells"]) not in m0_set]
     assert not missing_m0, f"mode=0 pool missing EXT_K20 pieces: {missing_m0}"
-    print(f"  [4/7 PASS] fast_enum_zs (mode=0): {len(m0_polys)} polys, 49/49 pieces present")
+    print(f"  [4/8 PASS] fast_enum_zs (mode=0): {len(m0_polys)} polys, 49/49 pieces present")
 
     # 5. Unordered lower-bound filter (lb_prove)
     ok_lb, reason = lb_prove.check_unordered_pair(tuple(sorted(r)), tuple(sorted(c)))
     assert ok_lb, f"lb_prove.check_unordered_pair rejected EXT_K20: {reason}"
-    print("  [5/7 PASS] lb_prove.check_unordered_pair: accepted")
+    print("  [5/8 PASS] lb_prove.check_unordered_pair: accepted")
 
     # 6. Stage-2 V1 & Stage-2 V2 (Monotonic) LP + MIP (both axes!)
     for tag, r_ax, c_ax in [("row-fixed", r, c), ("col-fixed", c, r)]:
@@ -125,16 +127,31 @@ def main():
         assert m2 is not None and solve_highs_feas(*m2, lp_only=True, time_limit=3.0) == "feas", f"Stage-2 V2 LP rejected {tag}"
         st_mip = solve_highs_feas(*m2, lp_only=False, time_limit=15.0)
         assert st_mip != "infeas", f"Stage-2 V2 MIP rejected {tag}: {st_mip}"
-    print("  [6/7 PASS] Stage-2 V1 LP & Stage-2 V2 (monotonic) LP+MIP: accepted both axes")
+    print("  [6/8 PASS] Stage-2 V1 LP & Stage-2 V2 (monotonic) LP+MIP: accepted both axes")
 
-    # 7. Exact-active flow_reflex LP (if scipy/pillar34 importable)
+    # 7. Stage-2 V4 / V4++ tight zero-split prefilter + AGG + V4 + V4++ LP (both axes!)
+    for tag, r_ax, c_ax in [("row-fixed", r, c), ("col-fixed", c, r)]:
+        C = sorted(set(c_ax))
+        fc = {b: 0 for b in C}; fc[c_ax[0]] += 1; fc[c_ax[-1]] += 1
+        oth_ms = tuple(sorted(c_ax))
+        wsm = subset_sums_upto(oth_ms, 49)
+        assert fast_zs_v4_prefilter(tuple(r_ax), oth_ms, wsm, fixed_c_end=fc) is None, f"V4 prefilter rejected {tag}"
+        ma = build_agg_zs_v4(tuple(r_ax), oth_ms, fixed_c_end=fc, w_submask=wsm)
+        assert ma is not None and solve_highs_feas(*ma, lp_only=True, time_limit=3.0) == "feas", f"V4 AGG LP rejected {tag}"
+        m4 = build_fixed_row_zs_v4(tuple(r_ax), oth_ms, fixed_c_end=fc, with_z_conn=False, with_ve_edge=True, w_submask=wsm)
+        assert m4 is not None and solve_highs_feas(*m4, lp_only=True, time_limit=3.0) == "feas", f"V4 LP rejected {tag}"
+        m4p = build_fixed_row_zs_v4(tuple(r_ax), oth_ms, fixed_c_end=fc, with_z_conn=True, with_ve_edge=True, w_submask=wsm)
+        assert m4p is not None and solve_highs_feas(*m4p, lp_only=True, time_limit=3.0) == "feas", f"V4++ LP rejected {tag}"
+    print("  [7/8 PASS] Stage-2 V4/V4++ (prefilter + AGG + V4 + V4++ LP): accepted both axes")
+
+    # 8. Exact-active flow_reflex LP (if scipy/pillar34 importable)
     try:
         from pillar34_elastic_minL_k19 import _eval_elastic_minL_worker
         res_lp = _eval_elastic_minL_worker((r, c))
         assert res_lp["status"] == "LP_OK" and res_lp["slack"] == 0.0 and res_lp["l_val"] <= 8.0, f"flow_reflex LP failed: {res_lp}"
-        print(f"  [7/7 PASS] flow_reflex LP (mode=0): status={res_lp['status']} cuts={res_lp['cuts']} L_LP={res_lp['l_val']}")
+        print(f"  [8/8 PASS] flow_reflex LP (mode=0): status={res_lp['status']} cuts={res_lp['cuts']} L_LP={res_lp['l_val']}")
     except Exception as e:
-        print(f"  [7/7 SKIP] flow_reflex LP skipped ({e})")
+        print(f"  [8/8 SKIP] flow_reflex LP skipped ({e})")
 
     print(f"\nALL EXT_K20 REGRESSION CHECKS PASSED ({time.time()-t0:.2f}s)!")
 
